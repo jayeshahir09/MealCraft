@@ -21,9 +21,9 @@ public class MealPlannerApplication {
 
     private static void loadDotenv() {
         Path[] possiblePaths = {
-            Paths.get(".env"),
-            Paths.get("../.env"),
-            Paths.get("backend/.env")
+                Paths.get(".env"),
+                Paths.get("../.env"),
+                Paths.get("backend/.env")
         };
 
         for (Path path : possiblePaths) {
@@ -32,7 +32,8 @@ public class MealPlannerApplication {
                     List<String> lines = Files.readAllLines(path);
                     for (String line : lines) {
                         String trimmed = line.trim();
-                        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+                        if (trimmed.isEmpty() || trimmed.startsWith("#"))
+                            continue;
                         int eqIdx = trimmed.indexOf('=');
                         if (eqIdx > 0) {
                             String key = trimmed.substring(0, eqIdx).trim();

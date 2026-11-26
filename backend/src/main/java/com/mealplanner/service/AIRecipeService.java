@@ -148,18 +148,10 @@ public class AIRecipeService {
         try {
             return responseParser.parse(rawResponse);
         } catch (AIServiceException parseException) {
-            // Only retry on logical failures (empty list, missing fields).
-            // Structural JSON issues (truncation, bad chars) are auto-healed by the parser.
-            String msg = parseException.getMessage();
-            boolean isContentIssue = msg != null &&
-                (msg.contains("empty recipe list") || msg.contains("missing title") || msg.contains("missing steps"));
-            if (!isContentIssue) {
-                log.error("Unrecoverable parse error, not retrying: {}", msg);
-                throw parseException;
-            }
-            log.warn("LLM returned incomplete content, retrying with stricter prompt: {}", msg);
-            String strictPrompt = "RESPOND ONLY WITH A JSON ARRAY. NO TEXT BEFORE OR AFTER. EVERY recipe MUST have title and steps.\n\n" + prompt;
-            return responseParser.parse(llmClient.callLLM(strictPrompt));
+            log.warn("Parsing initial LLM response failed ({}), retrying with strict JSON prompt...", parseException.getMessage());
+            String strictPrompt = "RESPOND ONLY WITH A VALID JSON ARRAY OF RECIPES. NO TEXT OR EXPLANATION BEFORE OR AFTER. EVERY recipe MUST have title and steps.\n\n" + prompt;
+            String retryRawResponse = llmClient.callLLM(strictPrompt);
+            return responseParser.parse(retryRawResponse);
         }
     }
 

@@ -129,4 +129,47 @@ class RecipeResponseParserTest {
             """;
         assertThrows(AIServiceException.class, () -> parser.parse(missingSteps));
     }
+
+    @Test
+    @DisplayName("Should extract recipe array even if preceded by string arrays or reasoning preamble")
+    void testParseWithPreambleStringArray() {
+        String complexResponse = """
+            ["Tomato", "Onion", "Garlic", "Avocado"]
+            missingIngredients: pasta 8 oz, olive oil 2 tbsp.
+            Here is the recipe:
+            [
+              {
+                "title": "Avocado Tomato Pasta",
+                "cuisine": "Italian",
+                "steps": ["Boil pasta", "Mash avocado and toss"]
+              }
+            ]
+            """;
+
+        List<AiRecipeDTO> recipes = parser.parse(complexResponse);
+        assertNotNull(recipes);
+        assertEquals(1, recipes.size());
+        assertEquals("Avocado Tomato Pasta", recipes.getFirst().getTitle());
+    }
+
+    @Test
+    @DisplayName("Should parse recipes wrapped inside a root object")
+    void testParseWrappedObject() {
+        String wrappedJson = """
+            {
+              "recipes": [
+                {
+                  "title": "Garlic Avocado Salad",
+                  "cuisine": "Mexican",
+                  "steps": ["Chop ingredients", "Toss together"]
+                }
+              ]
+            }
+            """;
+
+        List<AiRecipeDTO> recipes = parser.parse(wrappedJson);
+        assertNotNull(recipes);
+        assertEquals(1, recipes.size());
+        assertEquals("Garlic Avocado Salad", recipes.getFirst().getTitle());
+    }
 }

@@ -23,6 +23,17 @@ public class RecipeResponseParser {
     public List<AiRecipeDTO> parse(String rawResponse) {
         String cleaned = extractJson(rawResponse);
         try {
+            // If the model wrapped the array in a root object (e.g. {"recipes": [...]})
+            if (cleaned.startsWith("{")) {
+                com.fasterxml.jackson.databind.JsonNode rootNode = objectMapper.readTree(cleaned);
+                com.fasterxml.jackson.databind.JsonNode arrayNode = rootNode.has("recipes") ? rootNode.get("recipes") :
+                        rootNode.has("suggestions") ? rootNode.get("suggestions") :
+                        rootNode.has("data") ? rootNode.get("data") : null;
+                if (arrayNode != null && arrayNode.isArray()) {
+                    cleaned = arrayNode.toString();
+                }
+            }
+
             List<AiRecipeDTO> recipes = objectMapper.readValue(cleaned, new TypeReference<>() {});
             if (recipes == null || recipes.isEmpty()) {
                 throw new AIServiceException("LLM returned empty recipe list");
@@ -64,18 +75,35 @@ public class RecipeResponseParser {
 
     private String extractJson(String rawResponse) {
         if (rawResponse == null) throw new AIServiceException("LLM returned null response");
-        // Strip markdown code blocks if present
         String cleaned = rawResponse.trim();
-        if (cleaned.startsWith("```")) {
-            int mdStart = cleaned.indexOf('[');
-            int mdEnd = cleaned.lastIndexOf(']');
-            if (mdStart != -1 && mdEnd != -1) {
-                cleaned = cleaned.substring(mdStart, mdEnd + 1);
+
+        // 1. Check if enclosed in markdown code fences anywhere in the string
+        java.util.regex.Pattern fencePattern = java.util.regex.Pattern.compile("```(?:json)?\\s*([\\s\\S]*?)\\s*```", java.util.regex.Pattern.CASE_INSENSITIVE);
+        java.util.regex.Matcher fenceMatcher = fencePattern.matcher(cleaned);
+        if (fenceMatcher.find()) {
+            String fencedContent = fenceMatcher.group(1).trim();
+            if (fencedContent.contains("[") || fencedContent.contains("{")) {
+                cleaned = fencedContent;
             }
         }
-        // Extract JSON array — use everything from first '[' onward;
-        // repairTruncatedJson will handle a missing or misplaced closing ']'
-        int start = cleaned.indexOf('[');
+
+        // 2. Look for '[' followed by '{' (array of recipe objects, avoiding string arrays like ["Tomato", "Onion"])
+        java.util.regex.Pattern arrayPattern = java.util.regex.Pattern.compile("\\[\\s*\\{");
+        java.util.regex.Matcher arrayMatcher = arrayPattern.matcher(cleaned);
+        int start = -1;
+        if (arrayMatcher.find()) {
+            start = arrayMatcher.start();
+        } else {
+            // Check if model wrapped it in an object like {"recipes": [...]}
+            int objStart = cleaned.indexOf('{');
+            if (objStart != -1 && (cleaned.contains("\"recipes\"") || cleaned.contains("\"title\""))) {
+                start = objStart;
+            } else {
+                // Fallback: look for any '['
+                start = cleaned.indexOf('[');
+            }
+        }
+
         if (start == -1) {
             throw new AIServiceException("LLM response does not contain a JSON array");
         }

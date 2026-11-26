@@ -30,9 +30,11 @@ public class LLMClient {
 
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
+    private final RecipeResponseParser responseParser;
 
-    public LLMClient(ObjectMapper objectMapper) {
+    public LLMClient(ObjectMapper objectMapper, RecipeResponseParser responseParser) {
         this.objectMapper = objectMapper;
+        this.responseParser = responseParser;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(5_000);   // 5 s connect
         factory.setReadTimeout(15_000);     // 15 s read per model so it fails over quickly
@@ -75,7 +77,10 @@ public class LLMClient {
             if (modelId.isEmpty()) continue;
             try {
                 log.info("Attempting LLM call with model: {}", modelId);
-                return callModel(modelId, prompt);
+                String content = callModel(modelId, prompt);
+                // Validate that the output parses into valid recipe suggestions
+                responseParser.parse(content);
+                return content;
             } catch (AIServiceException e) {
                 lastException = e;
                 if (isRetryableError(e)) {
