@@ -21,14 +21,21 @@ import java.util.Map;
 @Slf4j
 public class LLMClient {
 
+    private static final List<String> GUARANTEED_MODELS = List.of(
+        "baidu/ernie-5.5-flash-preview:free",
+        "liquid/lfm-3-1.7b:free",
+        "openrouter/free",
+        "recursive/flint-v1.0:free"
+    );
+
     private final ObjectMapper objectMapper;
     private final RestTemplate restTemplate;
 
     public LLMClient(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(8_000);   // 8 s connect
-        factory.setReadTimeout(35_000);     // 35 s read per model (fits well under Render 100s timeout)
+        factory.setConnectTimeout(5_000);   // 5 s connect
+        factory.setReadTimeout(15_000);     // 15 s read per model so it fails over quickly
         this.restTemplate = new RestTemplate(factory);
     }
 
@@ -39,7 +46,7 @@ public class LLMClient {
     private String baseUrl;
 
     // Comma-separated list of models to try in order
-    @Value("${openrouter.models:openrouter/free,nvidia/nemotron-3.5-lightning:free,nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free,baidu/ernie-5.5-flash-preview:free,liquid/lfm-3-1.7b:free,recursive/flint-v1.0:free}")
+    @Value("${openrouter.models:baidu/ernie-5.5-flash-preview:free,liquid/lfm-3-1.7b:free,openrouter/free,recursive/flint-v1.0:free}")
     private String modelsConfig;
 
     public String callLLM(String prompt) {
@@ -48,7 +55,19 @@ public class LLMClient {
             throw new AIServiceException("OPENROUTER_API_KEY is missing or invalid");
         }
 
-        List<String> models = Arrays.asList(modelsConfig.split(","));
+        // Build unique ordered list: configured models first, then guaranteed reliable free models
+        java.util.LinkedHashSet<String> modelSet = new java.util.LinkedHashSet<>();
+        if (modelsConfig != null && !modelsConfig.isBlank()) {
+            for (String m : modelsConfig.split(",")) {
+                String trimmed = m.trim();
+                if (!trimmed.isEmpty()) {
+                    modelSet.add(trimmed);
+                }
+            }
+        }
+        modelSet.addAll(GUARANTEED_MODELS);
+
+        List<String> models = new java.util.ArrayList<>(modelSet);
         AIServiceException lastException = null;
 
         for (String modelId : models) {
@@ -115,8 +134,25 @@ public class LLMClient {
             }
 
             JsonNode root = objectMapper.readTree(response.getBody());
-            String content = root.path("choices").get(0).path("message").path("content").asText();
-            log.info("Successfully got response from model: {}", modelId);
+            JsonNode choices = root.path("choices");
+            if (!choices.isArray() || choices.isEmpty()) {
+                throw new AIServiceException("No choices returned from model: " + modelId);
+            }
+
+            JsonNode message = choices.get(0).path("message");
+            String content = message.path("content").asText(null);
+
+            if (content == null || content.trim().isEmpty()) {
+                // Some reasoning models put output in message.reasoning
+                String reasoning = message.path("reasoning").asText(null);
+                if (reasoning != null && !reasoning.trim().isEmpty() && (reasoning.contains("[") || reasoning.contains("{"))) {
+                    content = reasoning;
+                } else {
+                    throw new AIServiceException("Model '" + modelId + "' returned empty content");
+                }
+            }
+
+            log.info("Successfully got response from model: {} (content length: {})", modelId, content.length());
             return content;
 
         } catch (HttpClientErrorException.NotFound e) {
