@@ -16,3 +16,6 @@ backend/target/
 
 # Environment secrets — never commit
 .env
+.env.*
+*.env
+**/.env
